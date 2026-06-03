@@ -1,0 +1,243 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>JurisDopamina: Final Pro</title>
+    <script src="https://cdn.jsdelivr.net/npm/canvas-confetti@1.5.1/dist/confetti.browser.min.js"></script>
+    <style>
+        :root { --bg: #000; --card: #111; --gold: #ffcc00; --red: #ff3333; --green: #00ff88; }
+        body { font-family: 'Segoe UI', Roboto, sans-serif; background: var(--bg); color: white; margin: 0; padding: 0; }
+        #app { width: 100%; max-width: 600px; margin: 0 auto; padding: 20px; padding-bottom: 140px; }
+
+        /* --- TAMAÑOS ULTRA --- */
+        #q-text { font-size: 1.4rem; font-weight: 800; margin: 30px 0; text-align: center; line-height: 1.1; min-height: 180px; display: flex; align-items: center; justify-content: center; }
+        .btn-opt { width: 100%; background: #1a1a1a; color: white; border: 3px solid #333; margin-bottom: 15px; font-size: 1rem; text-align: left; padding: 20px; border-radius: 20px; font-weight: 600; }
+
+        .hud { position: sticky; top: 10px; z-index: 100; display: flex; justify-content: space-between; padding: 15px; background: rgba(20, 20, 20, 0.95); border-radius: 15px; border: 1px solid #444; backdrop-filter: blur(10px); }
+        .btn-gold { background: var(--gold); color: black; width: 100%; padding: 15px; border-radius: 12px; font-size: 1.2rem; font-weight: bold; border: none; margin-bottom: 10px; cursor: pointer; }
+        .btn-outline { background: transparent; color: white; border: 1px solid #444; padding: 10px; border-radius: 10px; width: 100%; margin-top: 5px; cursor: pointer; }
+        
+        .screen { display: none; }
+        .active { display: block; }
+        
+        input, textarea { width: 100%; padding: 15px; background: #111; border: 1px solid #444; color: white; border-radius: 10px; box-sizing: border-box; margin-bottom: 10px; font-size: 1.1rem; }
+        .edit-card { background: #111; padding: 15px; border-radius: 15px; border: 1px solid #333; margin-bottom: 15px; }
+        #timer-bar { display: none; }
+    </style>
+</head>
+<body>
+
+<div id="app">
+    <div id="home-screen" class="screen active">
+        <h1 style="text-align: center; color: var(--gold); font-size: 2.5rem;">JURIS DOPAMINA</h1>
+        <div id="block-list"></div>
+        <button class="btn-gold" onclick="openCreator()">+ CREAR NUEVO BLOQUE</button>
+        <div style="display:grid; grid-template-columns: 1fr 1fr; gap:10px;">
+            <label class="btn-outline" style="text-align:center; display: flex; align-items: center; justify-content: center;">📤 CARGAR <input type="file" style="display:none" onchange="importData(event)"></label>
+            <button class="btn-outline" onclick="exportData()">📥 EXPORTAR JSON</button>
+        </div>
+    </div>
+
+    <div id="game-screen" class="screen">
+        <div class="hud">
+            <div id="lives-display">❤️❤️❤️</div>
+            <div id="score-display" style="color:var(--gold)">0</div>
+        </div>
+        <div id="timer-bar"></div>
+        <div id="q-text"></div>
+        <div id="opt-grid"></div>
+        <button class="btn-outline" onclick="location.reload()">❌ SALIR AL MENÚ</button>
+    </div>
+
+    <div id="editor-screen" class="screen">
+        <button class="btn-outline" onclick="showScreen('home-screen')">← VOLVER</button>
+        <h2 id="edit-title">Editar Bloque</h2>
+        <input type="text" id="edit-block-name" placeholder="Nombre del bloque (Ej: Derecho Civil)">
+        <div id="questions-editor"></div>
+        <button class="btn-gold" onclick="addQuestionToEditor()">+ AGREGAR PREGUNTA</button>
+        <button class="btn-gold" style="background:var(--green); color: black;" onclick="saveBlock()">💾 GUARDAR TODO</button>
+    </div>
+</div>
+
+<script>
+let db = JSON.parse(localStorage.getItem('jd_db_vFinal')) || [];
+let currentEditIdx = null;
+let timerInterval;
+let activeB = null;
+let qIdx = 0;
+let currentLives = 3;
+
+// FUNCIÓN DE LECTURA DE VOZ
+function speak(text) {
+    window.speechSynthesis.cancel();
+    const ut = new SpeechSynthesisUtterance(text);
+    ut.lang = 'es-ES';
+    ut.rate = 0.95;
+    window.speechSynthesis.speak(ut);
+}
+
+function showScreen(id) {
+    document.querySelectorAll('.screen').forEach(s => s.classList.remove('active'));
+    document.getElementById(id).classList.add('active');
+    window.scrollTo(0,0);
+}
+
+function renderHome() {
+    const list = document.getElementById('block-list');
+    list.innerHTML = '';
+    db.forEach((b, i) => {
+        list.innerHTML += `
+            <div class="edit-card">
+                <b style="font-size:1.5rem; color:var(--gold)">${b.name}</b><br>
+                <span>${b.questions.length} preguntas</span>
+                <div style="display:grid; grid-template-columns: 2fr 1fr 1fr; gap:10px; margin-top:15px;">
+                    <button class="btn-gold" style="margin:0; padding:10px" onclick="startPlay(${i})">ESTUDIAR</button>
+                    <button class="btn-outline" onclick="openEditor(${i})">EDITAR</button>
+                    <button class="btn-outline" style="color:red" onclick="deleteBlock(${i})">🗑️</button>
+                </div>
+            </div>`;
+    });
+}
+
+// EDITOR
+function openCreator() {
+    currentEditIdx = null;
+    document.getElementById('edit-block-name').value = '';
+    document.getElementById('questions-editor').innerHTML = '';
+    addQuestionToEditor(); 
+    showScreen('editor-screen');
+}
+
+function openEditor(idx) {
+    currentEditIdx = idx;
+    const b = db[idx];
+    document.getElementById('edit-block-name').value = b.name;
+    const container = document.getElementById('questions-editor');
+    container.innerHTML = '';
+    b.questions.forEach((q) => addQuestionToEditor(q.q, q.o[0]));
+    showScreen('editor-screen');
+}
+
+function addQuestionToEditor(pregunta = '', respuesta = '') {
+    const div = document.createElement('div');
+    div.className = 'edit-card';
+    div.innerHTML = `
+        <textarea placeholder="Escribe la pregunta legal aquí..." class="q-input">${pregunta}</textarea>
+        <textarea placeholder="Escribe la respuesta correcta aquí..." class="a-input">${respuesta}</textarea>
+        <button class="btn-outline" style="color:red; border:none" onclick="this.parentElement.remove()">Eliminar Pregunta</button>
+    `;
+    document.getElementById('questions-editor').appendChild(div);
+}
+
+function saveBlock() {
+    const name = document.getElementById('edit-block-name').value;
+    const qDivs = document.querySelectorAll('#questions-editor .edit-card');
+    let questions = [];
+    let allAnswers = Array.from(document.querySelectorAll('.a-input')).map(i => i.value);
+
+    qDivs.forEach(div => {
+        const qText = div.querySelector('.q-input').value;
+        const aText = div.querySelector('.a-input').value;
+        if(qText && aText) {
+            let dist = allAnswers.filter(a => a !== aText).sort(() => 0.5 - Math.random()).slice(0,2);
+            while(dist.length < 2) dist.push("Opción técnica incorrecta");
+            questions.push({ q: qText, o: [aText, ...dist] });
+        }
+    });
+
+    if(name && questions.length > 0) {
+        if(currentEditIdx !== null) db[currentEditIdx] = { name, questions };
+        else db.push({ name, questions });
+        saveToLocal();
+        showScreen('home-screen');
+    } else { alert("Falta el nombre o las preguntas."); }
+}
+
+function deleteBlock(i) { if(confirm("¿Eliminar este bloque permanentemente?")) { db.splice(i, 1); saveToLocal(); } }
+
+// JUEGO
+function startPlay(i) {
+    activeB = db[i]; qIdx = 0; currentLives = 3;
+    showScreen('game-screen');
+    renderQ();
+}
+
+function renderQ() {
+    clearInterval(timerInterval);
+    const q = activeB.questions[qIdx];
+    
+    // MOSTRAR TEXTO Y LEER EN VOZ ALTA
+    document.getElementById('q-text').innerText = q.q;
+    speak(q.q); 
+
+    document.getElementById('lives-display').innerText = "❤️".repeat(currentLives);
+    
+
+
+    const grid = document.getElementById('opt-grid');
+    grid.innerHTML = '';
+    q.o.map((t, i) => ({t, i})).sort(() => Math.random() - 0.5).forEach(opt => {
+        const b = document.createElement('button');
+        b.className = 'btn-opt';
+        b.innerText = opt.t;
+        b.onclick = () => nextQ(opt.i === 0);
+        grid.appendChild(b);
+    });
+}
+
+function nextQ(win) {
+    if(!win) currentLives--;
+    else { confetti({ particleCount: 40 }); }
+    
+    if(currentLives <= 0) { alert("Has fallado. ¡Repasa más!"); location.reload(); }
+    else {
+        qIdx++;
+        if(qIdx < activeB.questions.length) renderQ();
+        else { alert("¡Excelente! Bloque dominado."); location.reload(); }
+    }
+}
+
+function saveToLocal() { localStorage.setItem('jd_db_vFinal', JSON.stringify(db)); renderHome(); }
+
+// IMPORTAR Y EXPORTAR (JSON)
+function exportData() {
+    if(db.length === 0) return alert("No hay preguntas para exportar.");
+    const blob = new Blob([JSON.stringify(db, null, 2)], {type: "application/json"});
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = "JurisDopamina_Respaldo.json";
+    a.click();
+}
+
+function importData(e) {
+    const reader = new FileReader();
+    reader.onload = (ev) => {
+        try {
+            const data = JSON.parse(ev.target.result);
+            // Si es formato de "temas" lo convertimos
+            if(data.temas) {
+                let all = [];
+                data.temas.forEach(t => t.preguntas.forEach(p => all.push(p.respuesta)));
+                let qs = [];
+                data.temas.forEach(t => t.preguntas.forEach(p => {
+                    let dist = all.filter(a => a !== p.respuesta).sort(() => 0.5-Math.random()).slice(0,2);
+                    qs.push({ q: p.pregunta, o: [p.respuesta, ...dist] });
+                }));
+                db.push({ name: data.modulo, questions: qs });
+            } else {
+                // Si es formato de respaldo propio
+                if(Array.isArray(data)) db = data;
+                else db.push(data);
+            }
+            saveToLocal();
+            alert("✅ Carga exitosa");
+        } catch(err) { alert("Archivo no válido"); }
+    };
+    reader.readAsText(e.target.files[0]);
+}
+
+renderHome();
+</script>
+</body>
+</html>
